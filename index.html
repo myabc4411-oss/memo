@@ -193,6 +193,8 @@
     .modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
     .settings-item { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; font-size: 14px; user-select: none; }
     .settings-item:hover { background: #f0f0eb; }
+    .quick-mic { flex-shrink: 0; width: 42px; height: 38px; border: 1px solid var(--border); border-radius: 7px; background: #f0f0eb; font-size: 17px; cursor: pointer; }
+    .quick-mic.rec { background: #fde8ec; border-color: var(--danger); }
     .backup-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
     .backup-item-info { min-width: 0; flex: 1; }
     .backup-item-title { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -534,6 +536,7 @@
   <div class="modal" style="width:340px;max-width:calc(100% - 32px);">
     <h3>⚙️ 설정</h3>
     <div id="settings-menu" style="display:flex;flex-direction:column;gap:8px;margin:14px 0;">
+      <div class="settings-item" id="btn-quick-keyword" title="오늘 일기의 키워드 줄에 바로 추가해요 (타이핑 또는 음성)"><span>📝</span><span>오늘 키워드 추가</span></div>
       <div class="settings-item" id="btn-diary-sidebar" title="일기장에 오늘 날짜와 항목을 자동으로 추가해요"><span>📅</span><span>오늘 일기 쓰기</span></div>
       <div class="settings-item" id="btn-diary-settings" title="일기 항목 틀과 일기장 메모를 지정해요"><span>📝</span><span>일기 설정</span></div>
       <div class="settings-item" id="btn-shortcut-settings" title="단축키를 원하는 조합으로 바꿀 수 있어요"><span>⌨️</span><span>단축키 설정</span></div>
@@ -545,6 +548,23 @@
 </div>
 
 <input type="file" id="file-import-json" accept=".json" style="display:none;" />
+
+<!-- 오늘 키워드 빠른 입력 모달 -->
+<div class="modal-overlay" id="quick-kw-modal" style="z-index:1200;">
+  <div class="modal" style="width:400px;max-width:calc(100% - 32px);">
+    <h3>📝 지금 써야 할 키워드는 없나요?</h3>
+    <p class="modal-sub" id="quick-kw-today"></p>
+    <div style="display:flex;gap:8px;align-items:flex-start;">
+      <input type="text" id="quick-kw-input" placeholder="키워드를 입력하거나 🎤를 눌러 말하세요" autocomplete="off" style="margin-bottom:0;" />
+      <button type="button" class="quick-mic" id="quick-kw-mic" title="음성으로 입력">🎤</button>
+    </div>
+    <div class="diary-help" id="quick-kw-hint" style="margin-top:8px;">저장하면 오늘 일기의 "키워드:" 줄 뒤에 쉼표로 이어 붙어요</div>
+    <div class="modal-actions">
+      <button class="btn-cancel" id="quick-kw-close">닫기</button>
+      <button class="btn-confirm" id="quick-kw-save">저장</button>
+    </div>
+  </div>
+</div>
 
 <!-- 충돌 백업 모달 -->
 <div class="modal-overlay" id="backup-modal">
@@ -2195,6 +2215,141 @@ function openDiaryModal() {
   refreshDiaryNoteLabel();
   document.getElementById('diary-modal').classList.add('open');
 }
+
+
+// ── 오늘 키워드 빠른 입력 (캘린더 알림 링크 ?quick=keyword 로도 열림) ───────
+function diaryTextWithKeyword(text, kw) {
+  const today = diaryToday();
+  let t = text;
+  let loc = locateDiaryEntry(t, today.code);
+  if (!loc) { // 오늘 일기가 아직 없으면 틀부터 추가
+    const entry = buildDiaryEntry(t);
+    if (!t.trim()) t = entry;
+    else t = t + '\n'.repeat(Math.max(0, 2 - t.match(/\n*$/)[0].length)) + entry;
+    loc = locateDiaryEntry(t, today.code);
+  }
+  const lines = t.split('\n');
+  let k = -1;
+  for (let i = loc.start + 1; i < loc.end; i++) { if (/^키워드\s*:/.test(lines[i])) { k = i; break; } }
+  if (k < 0) {
+    let at = loc.end;
+    while (at - 1 > loc.start && lines[at - 1].trim() === '') at--;
+    lines.splice(at, 0, '키워드: ' + kw);
+  } else {
+    const m = lines[k].match(/^(키워드\s*:)\s*(.*)$/);
+    const cur = m[2].trim();
+    lines[k] = m[1] + ' ' + (cur ? cur + ', ' + kw : kw);
+  }
+  return lines.join('\n');
+}
+function quickEditorLive(target) {
+  const area = document.getElementById('editor-area');
+  return !!(currentNote && target && currentNote.id === target.id && area && area.style.display === 'flex' && editor);
+}
+function getDiaryTextForTarget() {
+  const t = getDiaryTargetNote();
+  if (!t) return null;
+  return quickEditorLive(t) ? getCMText() : (t.body || '');
+}
+function todayKeywordLine() {
+  const text = getDiaryTextForTarget();
+  if (text == null) return null;
+  const loc = locateDiaryEntry(text, diaryToday().code);
+  if (!loc) return '';
+  const lines = text.split('\n');
+  for (let i = loc.start + 1; i < loc.end; i++) {
+    const m = lines[i].match(/^키워드\s*:\s*(.*)$/);
+    if (m) return m[1].trim();
+  }
+  return '';
+}
+function applyTextDiffToEditor(oldT, newT) {
+  let p = 0; const m = Math.min(oldT.length, newT.length);
+  while (p < m && oldT[p] === newT[p]) p++;
+  let q = 0;
+  while (q < m - p && oldT[oldT.length - 1 - q] === newT[newT.length - 1 - q]) q++;
+  editor.replaceRange(newT.slice(p, newT.length - q), editor.posFromIndex(p), editor.posFromIndex(oldT.length - q));
+}
+
+let quickRec = null, quickRecActive = false, quickRecBase = '';
+const QuickSR = window.SpeechRecognition || window.webkitSpeechRecognition;
+function setQuickMic(on) {
+  quickRecActive = on;
+  const mic = document.getElementById('quick-kw-mic');
+  if (mic) { mic.classList.toggle('rec', on); mic.textContent = on ? '⏹' : '🎤'; }
+}
+function toggleQuickMic() {
+  if (!QuickSR) { showToast('이 브라우저는 음성 인식을 지원하지 않아요. 키보드의 🎤를 써 주세요'); return; }
+  if (quickRecActive && quickRec) { quickRec.stop(); return; }
+  const input = document.getElementById('quick-kw-input');
+  quickRec = new QuickSR();
+  quickRec.lang = 'ko-KR'; quickRec.interimResults = true; quickRec.continuous = false;
+  quickRecBase = input.value.trim();
+  quickRec.onresult = e => {
+    let tr = '';
+    for (let i = 0; i < e.results.length; i++) tr += e.results[i][0].transcript;
+    input.value = (quickRecBase ? quickRecBase + ' ' : '') + tr.trim();
+  };
+  quickRec.onend = () => setQuickMic(false);
+  quickRec.onerror = e => { setQuickMic(false); showToast('🎤 음성 인식을 쓸 수 없어요 (' + (e.error || '오류') + ')'); };
+  try { quickRec.start(); setQuickMic(true); } catch (e) { setQuickMic(false); }
+}
+function openQuickKeyword() {
+  const today = diaryToday();
+  const line = todayKeywordLine();
+  const info = document.getElementById('quick-kw-today');
+  if (line === null) info.textContent = '일기장 메모가 없어요. 설정 > 일기 설정에서 먼저 지정해 주세요';
+  else info.textContent = line ? `${today.label} 키워드: ${line}` : `${today.label} · 아직 오늘 키워드가 없어요`;
+  const input = document.getElementById('quick-kw-input');
+  input.value = '';
+  const mic = document.getElementById('quick-kw-mic');
+  if (mic) mic.style.display = QuickSR ? '' : 'none';
+  document.getElementById('quick-kw-hint').textContent = QuickSR
+    ? '저장하면 오늘 일기의 "키워드:" 줄 뒤에 쉼표로 이어 붙어요'
+    : '저장하면 오늘 일기의 "키워드:" 줄에 이어 붙어요 (음성은 키보드의 🎤를 쓰세요)';
+  document.getElementById('quick-kw-modal').classList.add('open');
+  setTimeout(() => input.focus(), 100);
+}
+function closeQuickKeyword() {
+  if (quickRecActive && quickRec) { try { quickRec.stop(); } catch (e) {} }
+  document.getElementById('quick-kw-modal').classList.remove('open');
+}
+async function saveQuickKeyword() {
+  const input = document.getElementById('quick-kw-input');
+  const kw = input.value.replace(/\s+/g, ' ').trim();
+  if (!kw) { showToast('키워드를 입력해 주세요'); return; }
+  const target = getDiaryTargetNote();
+  if (!target) { showToast('📅 설정 > 일기 설정에서 일기장 메모를 먼저 지정해 주세요'); return; }
+  if (!notes.length) { showToast('메모를 아직 불러오는 중이에요. 잠시 후 다시 눌러 주세요'); return; }
+  if (target.locked && !unlockedSet.has(target.id)) { showToast('🔒 일기장이 잠겨 있어요. 메모를 열어 비밀번호를 푼 뒤 다시 해 주세요'); return; }
+  if (quickRecActive && quickRec) { try { quickRec.stop(); } catch (e) {} }
+  if (quickEditorLive(target)) {
+    const oldT = getCMText();
+    applyTextDiffToEditor(oldT, diaryTextWithKeyword(oldT, kw));
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = setTimeout(() => saveCurrentNote(true), 600);
+  } else {
+    target.body = diaryTextWithKeyword(target.body || '', kw);
+    target.updated = Date.now();
+    try { localStorage.setItem('memo_app_data', JSON.stringify({ notes, categories, masterHash, templates })); } catch (e) {}
+    if (db && currentUser) await saveNoteToFirebase(target);
+    renderAll();
+  }
+  closeQuickKeyword();
+  showToast('📝 키워드를 추가했어요: ' + kw);
+}
+addEv('btn-quick-keyword', 'click', openQuickKeyword);
+addEv('quick-kw-mic', 'click', toggleQuickMic);
+addEv('quick-kw-close', 'click', closeQuickKeyword);
+addEv('quick-kw-save', 'click', saveQuickKeyword);
+addEv('quick-kw-input', 'keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); saveQuickKeyword(); } });
+addEv('quick-kw-modal', 'click', e => { if (e.target === e.currentTarget) closeQuickKeyword(); });
+try {
+  if (new URLSearchParams(location.search).get('quick') === 'keyword') {
+    history.replaceState(null, '', location.pathname);
+    setTimeout(openQuickKeyword, 700);
+  }
+} catch (e) {}
 
 // ── 충돌 백업 (두 기기 동시 수정 시 덮어써질 내용 보관, IndexedDB) ─────────
 const BACKUP_DB = 'memo_conflict_backups', BACKUP_STORE = 'items', BACKUP_MAX = 15;
