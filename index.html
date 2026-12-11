@@ -1628,7 +1628,7 @@ async function openNote(id){
 document.getElementById('btn-unlock').addEventListener('click', async()=>{
   const pw=document.getElementById('unlock-input').value; if(!pw)return;
   const ok=await verifyHash(pw,currentNote.lockHash);
-  if(ok){unlockedSet.add(currentNote.id);document.getElementById('unlock-err').textContent='';openNote(currentNote.id);}
+  if(ok){unlockedSet.add(currentNote.id);document.getElementById('unlock-err').textContent='';await openNote(currentNote.id);if(pendingDiaryAfterUnlock){pendingDiaryAfterUnlock=false;addTodayDiary();}}
   else{const inp=document.getElementById('unlock-input');document.getElementById('unlock-err').textContent='비밀번호가 틀렸습니다';inp.classList.add('shake');setTimeout(()=>inp.classList.remove('shake'),400);inp.value='';}
 });
 document.getElementById('unlock-input').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('btn-unlock').click();});
@@ -2161,6 +2161,7 @@ function getDiaryTargetNote() {
   return designated || currentNote || null;
 }
 
+let pendingDiaryAfterUnlock = false;
 async function addTodayDiary() {
   const target = getDiaryTargetNote();
   if (!target) { showToast('📅 메모를 먼저 열거나, 일기 설정에서 일기장을 지정해 주세요'); return; }
@@ -2171,7 +2172,8 @@ async function addTodayDiary() {
     if (isMobile()) showPanel('editor');
   }
   if (!currentNote || currentNote.id !== target.id || !inEditor() || !editor) {
-    showToast('🔒 잠긴 메모예요. 비밀번호를 푼 뒤 다시 눌러 주세요');
+    pendingDiaryAfterUnlock = true;
+    showToast('🔒 일기장이 잠겨 있어요. 비밀번호를 풀면 오늘 일기를 이어서 추가해요');
     return;
   }
   const doc = editor.getDoc();
@@ -2246,6 +2248,10 @@ function quickEditorLive(target) {
   const area = document.getElementById('editor-area');
   return !!(currentNote && target && currentNote.id === target.id && area && area.style.display === 'flex' && editor);
 }
+function diaryTargetLockedView() {
+  const t = getDiaryTargetNote();
+  return !!(t && t.locked && !unlockedSet.has(t.id));
+}
 function getDiaryTextForTarget() {
   const t = getDiaryTargetNote();
   if (!t) return null;
@@ -2296,10 +2302,13 @@ function toggleQuickMic() {
 }
 function openQuickKeyword() {
   const today = diaryToday();
-  const line = todayKeywordLine();
   const info = document.getElementById('quick-kw-today');
-  if (line === null) info.textContent = '일기장 메모가 없어요. 설정 > 일기 설정에서 먼저 지정해 주세요';
-  else info.textContent = line ? `${today.label} 키워드: ${line}` : `${today.label} · 아직 오늘 키워드가 없어요`;
+  if (!getDiaryTargetNote()) info.textContent = '일기장 메모가 없어요. 설정 > 일기 설정에서 먼저 지정해 주세요';
+  else if (diaryTargetLockedView()) info.textContent = '🔒 일기장이 잠겨 있어 내용은 보이지 않아요. 입력한 키워드는 그대로 추가돼요';
+  else {
+    const line = todayKeywordLine();
+    info.textContent = line ? `${today.label} 키워드: ${line}` : `${today.label} · 아직 오늘 키워드가 없어요`;
+  }
   const input = document.getElementById('quick-kw-input');
   input.value = '';
   const mic = document.getElementById('quick-kw-mic');
@@ -2321,7 +2330,6 @@ async function saveQuickKeyword() {
   const target = getDiaryTargetNote();
   if (!target) { showToast('📅 설정 > 일기 설정에서 일기장 메모를 먼저 지정해 주세요'); return; }
   if (!notes.length) { showToast('메모를 아직 불러오는 중이에요. 잠시 후 다시 눌러 주세요'); return; }
-  if (target.locked && !unlockedSet.has(target.id)) { showToast('🔒 일기장이 잠겨 있어요. 메모를 열어 비밀번호를 푼 뒤 다시 해 주세요'); return; }
   if (quickRecActive && quickRec) { try { quickRec.stop(); } catch (e) {} }
   if (quickEditorLive(target)) {
     const oldT = getCMText();
