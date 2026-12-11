@@ -677,6 +677,7 @@ addEv('cat-list', 'click', () => { if (isMobile()) showPanel('list'); });
 
 // ── CodeMirror 5 가상화 에디터 관리 ──────────────────────────────
 let editor = null;
+let suppressEditorChange = false; // 프로그램이 에디터 내용을 바꿀 때(열기/원격 반영) 저장 트리거 방지
 
 function initCodeMirror() {
   const wrap = document.getElementById('cm-editor-wrap');
@@ -692,7 +693,7 @@ function initCodeMirror() {
   });
 
   editor.on('change', () => {
-    if (!currentNote) return;
+    if (!currentNote || suppressEditorChange) return;
     isDirty = true;
     setSaveStatus('idle', '✏️ 편집 중...');
     clearTimeout(autoSaveTimer);
@@ -804,11 +805,21 @@ document.addEventListener('click', (e) => {
   autoSaveTimer = setTimeout(() => { saveCurrentNote(true); }, 600);
 });
 
-function setCMText(text) {
+// silent: 내가 고친 게 아니므로 '수정됨/저장 대상'으로 표시하지 않음 (메모 열기, 다른 기기 변경 반영용)
+// keepView: 스크롤·커서 위치 유지 (다른 기기 변경 반영 시)
+function setCMText(text, silent = false, keepView = false) {
   if (!editor) return;
-  editor.setValue(text || '');
+  const info = keepView ? editor.getScrollInfo() : null;
+  const cur = keepView ? editor.getCursor() : null;
+  if (silent) suppressEditorChange = true;
+  try { editor.setValue(text || ''); } finally { suppressEditorChange = false; }
   editor.clearHistory();
-  editor.scrollTo(0, 0);
+  if (keepView) {
+    editor.setCursor(cur);
+    editor.scrollTo(info.left, info.top);
+  } else {
+    editor.scrollTo(0, 0);
+  }
 }
 
 let isDirty = false;
@@ -1193,8 +1204,10 @@ async function startRealtimeSync() {
             // 지금 보고 있는 메모가 다른 기기에서 바뀌었으면 에디터도 갱신
             if (currentNote && currentNote.id === remoteNote.id && !isDirty) {
               currentNote = remoteNote;
-              document.getElementById('note-title').value = remoteNote.title;
-              setCMText(remoteNote.body);
+              const titleInp = document.getElementById('note-title');
+              if (titleInp.value !== (remoteNote.title || '')) titleInp.value = remoteNote.title || '';
+              // 내용이 실제로 다를 때만, 스크롤·커서 위치를 유지하고 '내가 수정함'으로 처리하지 않고 반영
+              if (getCMText() !== (remoteNote.body || '')) setCMText(remoteNote.body, true, true);
               document.getElementById('note-date').textContent = '수정: ' + fmtDate(remoteNote.updated);
               renderTags(remoteNote.tags || []);
             }
@@ -1559,7 +1572,7 @@ async function openNote(id){
   }
   showEditorState('editor');
   document.getElementById('note-title').value=note.title;
-  setCMText(note.body);
+  setCMText(note.body, true);
   document.getElementById('note-cat').value=note.cat||'';
   document.getElementById('note-starred').checked=!!note.starred;
   document.getElementById('note-date').textContent='수정: '+fmtDate(note.updated);
@@ -1635,7 +1648,7 @@ function newNote(){
     tags:[],starred:false,locked:false,lockHash:null,hidden:false,bgColor:null,created:Date.now(),updated:Date.now()};
   currentNote=note;notes.unshift(note);
   showEditorState('editor');
-  document.getElementById('note-title').value=''; setCMText('');
+  document.getElementById('note-title').value=''; setCMText('', true);
   applyEditorBg(null);
   document.getElementById('note-starred').checked=false;
   document.getElementById('note-date').textContent='방금 생성'; setSaveStatus('idle','');
