@@ -193,6 +193,12 @@
     .modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
     .settings-item { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; font-size: 14px; user-select: none; }
     .settings-item:hover { background: #f0f0eb; }
+    .backup-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+    .backup-item-info { min-width: 0; flex: 1; }
+    .backup-item-title { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .backup-item-meta { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+    .backup-item button { background: #f0f0eb; border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+    .backup-item button.del { color: var(--danger); }
     .diary-structure { width: 100%; height: 190px; border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; font-size: 14px; line-height: 1.6; font-family: inherit; resize: vertical; outline: none; margin-bottom: 8px; box-sizing: border-box; }
     .diary-structure:focus { border-color: var(--accent); }
     .diary-help { font-size: 12px; color: var(--muted); line-height: 1.6; margin-bottom: 12px; }
@@ -531,6 +537,7 @@
       <div class="settings-item" id="btn-diary-sidebar" title="일기장에 오늘 날짜와 항목을 자동으로 추가해요"><span>📅</span><span>오늘 일기 쓰기</span></div>
       <div class="settings-item" id="btn-diary-settings" title="일기 항목 틀과 일기장 메모를 지정해요"><span>📝</span><span>일기 설정</span></div>
       <div class="settings-item" id="btn-shortcut-settings" title="단축키를 원하는 조합으로 바꿀 수 있어요"><span>⌨️</span><span>단축키 설정</span></div>
+      <div class="settings-item" id="btn-conflict-backup" title="두 기기가 동시에 수정돼 덮어써질 뻔한 내용의 백업"><span>🛟</span><span>충돌 백업</span></div>
       <div class="settings-item" id="btn-import-json" title="기존 백업(memo-notes.json) 파일 불러오기"><span id="import-icon">📥</span><span id="import-label">데이터 복원 (JSON)</span></div>
     </div>
     <div class="modal-actions"><button class="btn-cancel" id="settings-close">닫기</button></div>
@@ -538,6 +545,16 @@
 </div>
 
 <input type="file" id="file-import-json" accept=".json" style="display:none;" />
+
+<!-- 충돌 백업 모달 -->
+<div class="modal-overlay" id="backup-modal">
+  <div class="modal" style="width:440px;max-width:calc(100% - 32px);">
+    <h3>🛟 충돌 백업</h3>
+    <p class="modal-sub">두 기기에서 같은 메모를 동시에 고쳤을 때, 덮어써질 뻔한 다른 기기의 내용이 자동으로 보관돼요 (최근 15개)</p>
+    <div id="backup-list" style="display:flex;flex-direction:column;gap:8px;max-height:340px;overflow-y:auto;margin-bottom:14px;"></div>
+    <div class="modal-actions"><button class="btn-cancel" id="backup-close">닫기</button></div>
+  </div>
+</div>
 
 <!-- 일기 설정 모달 -->
 <div class="modal-overlay" id="diary-modal">
@@ -1199,6 +1216,10 @@ async function startRealtimeSync() {
           const local = notes[idx];
           // 원격이 더 최신일 때만 반영
           if (remoteNote.updated > local.updated) {
+            // 내가 이 메모를 입력 중인데 다른 기기에서도 바뀐 경우: 곧 내 내용이 이기므로, 상대 내용을 잃지 않게 백업
+            if (currentNote && currentNote.id === remoteNote.id && isDirty && getCMText() !== (remoteNote.body || '')) {
+              backupConflictNote(remoteNote);
+            }
             notes[idx] = remoteNote;
             hasRemoteChange = true;
             // 지금 보고 있는 메모가 다른 기기에서 바뀌었으면 에디터도 갱신
@@ -2174,6 +2195,95 @@ function openDiaryModal() {
   refreshDiaryNoteLabel();
   document.getElementById('diary-modal').classList.add('open');
 }
+
+// ── 충돌 백업 (두 기기 동시 수정 시 덮어써질 내용 보관, IndexedDB) ─────────
+const BACKUP_DB = 'memo_conflict_backups', BACKUP_STORE = 'items', BACKUP_MAX = 15;
+function backupDbOpen() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open(BACKUP_DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(BACKUP_STORE, { keyPath: 'key' });
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function backupConflictNote(note) {
+  try {
+    const db = await backupDbOpen();
+    const item = { key: note.id + '_' + note.updated, noteId: note.id, title: note.title || '제목 없음',
+      body: note.body || '', cat: note.cat || '', remoteUpdated: note.updated, savedAt: Date.now() };
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(BACKUP_STORE, 'readwrite');
+      const st = tx.objectStore(BACKUP_STORE);
+      st.put(item);
+      const all = st.getAll();
+      all.onsuccess = () => {
+        all.result.sort((a, b) => b.savedAt - a.savedAt).slice(BACKUP_MAX).forEach(x => st.delete(x.key));
+      };
+      tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+    showToast('🛟 다른 기기에서도 이 메모가 수정됐어요. 그쪽 내용은 설정 > 충돌 백업에 보관했어요', 4500);
+  } catch (e) { console.warn('충돌 백업 실패', e); }
+}
+async function listConflictBackups() {
+  try {
+    const db = await backupDbOpen();
+    const items = await new Promise((resolve, reject) => {
+      const r = db.transaction(BACKUP_STORE).objectStore(BACKUP_STORE).getAll();
+      r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
+    });
+    db.close();
+    return items.sort((a, b) => b.savedAt - a.savedAt);
+  } catch (e) { return []; }
+}
+async function deleteConflictBackup(key) {
+  try {
+    const db = await backupDbOpen();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(BACKUP_STORE, 'readwrite');
+      tx.objectStore(BACKUP_STORE).delete(key);
+      tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch (e) {}
+}
+async function renderBackupList() {
+  const el = document.getElementById('backup-list');
+  if (!el) return;
+  const items = await listConflictBackups();
+  if (!items.length) { el.innerHTML = '<div class="template-empty">보관된 백업이 없어요.<br>두 기기가 동시에 수정되지 않으면 비어 있는 게 정상이에요.</div>'; return; }
+  el.innerHTML = items.map(b => `<div class="backup-item" data-key="${escHtml(b.key)}">
+    <div class="backup-item-info">
+      <div class="backup-item-title">${escHtml(b.title)}</div>
+      <div class="backup-item-meta">${new Date(b.savedAt).toLocaleString('ko')} · ${Math.round((b.body.length) / 1000)}K자</div>
+    </div>
+    <button type="button" data-act="restore">새 메모로 복원</button>
+    <button type="button" class="del" data-act="del">삭제</button>
+  </div>`).join('');
+}
+addEv('btn-conflict-backup', 'click', () => { renderBackupList(); document.getElementById('backup-modal').classList.add('open'); });
+addEv('backup-close', 'click', () => document.getElementById('backup-modal').classList.remove('open'));
+addEv('backup-modal', 'click', e => { if (e.target === e.currentTarget) e.currentTarget.classList.remove('open'); });
+addEv('backup-list', 'click', async e => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const key = btn.closest('.backup-item').dataset.key;
+  if (btn.dataset.act === 'del') {
+    if (!confirm('이 백업을 삭제할까요?')) return;
+    await deleteConflictBackup(key); renderBackupList(); return;
+  }
+  const b = (await listConflictBackups()).find(x => x.key === key);
+  if (!b) return;
+  const note = { id: uid(), title: '[충돌 백업] ' + b.title, body: b.body, cat: b.cat, tags: [], starred: false,
+    locked: false, lockHash: null, hidden: false, bgColor: null, created: Date.now(), updated: Date.now() };
+  notes.unshift(note);
+  save();
+  saveNoteToFirebase(note);
+  renderAll();
+  document.getElementById('backup-modal').classList.remove('open');
+  showToast('🛟 새 메모로 복원했어요: ' + note.title);
+});
+
 addEv('btn-settings', 'click', () => document.getElementById('settings-modal').classList.add('open'));
 addEv('settings-close', 'click', () => document.getElementById('settings-modal').classList.remove('open'));
 addEv('settings-modal', 'click', e => { if (e.target === e.currentTarget) e.currentTarget.classList.remove('open'); });
