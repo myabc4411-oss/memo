@@ -191,6 +191,11 @@
     .color-opt { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; transition: border-color .15s, transform .15s; }
     .color-opt.selected, .color-opt:hover { border-color: #333; transform: scale(1.15); }
     .modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
+    .diary-structure { width: 100%; height: 190px; border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; font-size: 14px; line-height: 1.6; font-family: inherit; resize: vertical; outline: none; margin-bottom: 8px; box-sizing: border-box; }
+    .diary-structure:focus { border-color: var(--accent); }
+    .diary-help { font-size: 12px; color: var(--muted); line-height: 1.6; margin-bottom: 12px; }
+    .diary-note-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; font-size: 12.5px; }
+    .diary-note-row span { flex: 1; min-width: 0; word-break: break-all; }
     .btn-cancel { background: #f0f0eb; border: none; border-radius: 7px; padding: 7px 16px; font-size: 13px; cursor: pointer; }
     .btn-danger-sm { background: #fde8ec; color: var(--danger); border: none; border-radius: 7px; padding: 7px 14px; font-size: 13px; cursor: pointer; margin-right: auto; }
     .btn-confirm { background: var(--accent); color: #fff; border: none; border-radius: 7px; padding: 7px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }
@@ -372,6 +377,14 @@
       <span id="import-label">데이터 복원 (JSON)</span>
     </div>
     <input type="file" id="file-import-json" accept=".json" style="display:none;" />
+    <div class="btn-drive" id="btn-diary-sidebar" style="cursor:pointer; margin-top:8px; background:#45475a;" title="일기장에 오늘 날짜와 항목을 자동으로 추가하고 바로 쓸 수 있게 해요">
+      <span>📅</span>
+      <span>오늘 일기 쓰기</span>
+    </div>
+    <div class="btn-drive" id="btn-diary-settings" style="cursor:pointer; margin-top:8px; background:#45475a;" title="일기 항목 틀과 일기장 메모를 지정해요">
+      <span>⚙️</span>
+      <span>일기 설정</span>
+    </div>
     <div class="btn-drive" id="btn-shortcut-settings" style="cursor:pointer; margin-top:8px; background:#45475a;" title="단축키를 원하는 조합으로 바꿀 수 있어요">
       <span>⌨️</span>
       <span>단축키 설정</span>
@@ -416,6 +429,7 @@
           <input type="checkbox" id="note-starred" style="accent-color:var(--accent);"> ⭐
         </label>
         <button class="btn-icon-tool" id="btn-checklist" title="체크리스트 항목 추가">☑️</button>
+        <button class="btn-icon-tool" id="btn-diary-today" title="오늘 일기 추가 (Ctrl+Alt+D)">📅</button>
         <button class="btn-icon-tool" id="btn-template" title="템플릿 (Ctrl+Alt+T)">📋</button>
         <button class="btn-icon-tool" id="btn-save-template" title="현재 메모를 템플릿으로 저장">💾</button>
         <button class="btn-icon-tool" id="btn-in-note-search" title="메모 내 검색">🔎</button>
@@ -516,6 +530,25 @@
     <div class="modal-actions">
       <button class="btn-cancel" id="hidden-pwd-cancel">취소</button>
       <button class="btn-confirm" id="hidden-pwd-confirm-btn">확인</button>
+    </div>
+  </div>
+</div>
+
+<!-- 일기 설정 모달 -->
+<div class="modal-overlay" id="diary-modal">
+  <div class="modal" style="width:420px;max-width:calc(100% - 32px);">
+    <h3>📅 일기 설정</h3>
+    <p class="modal-sub">"오늘 일기" 버튼이나 단축키를 누르면 아래 틀이 일기장 맨 아래에 오늘 날짜로 추가되고, 첫 빈 항목에 커서가 놓여요</p>
+    <textarea id="diary-structure" class="diary-structure" spellcheck="false"></textarea>
+    <div class="diary-help">{날짜} → 오늘 날짜로 바뀌어요 (예: 261211 금)<br>줄 안의 {이전} → 이전 일기의 같은 항목 값을 가져와요 (예: 다이어트: {이전})</div>
+    <div class="diary-note-row">
+      <span id="diary-note-label"></span>
+      <button type="button" class="btn-cancel" id="diary-set-note">현재 메모를 일기장으로</button>
+    </div>
+    <div class="modal-actions">
+      <button class="btn-danger-sm" id="diary-reset">기본 틀로</button>
+      <button class="btn-cancel" id="diary-cancel">취소</button>
+      <button class="btn-confirm" id="diary-save">저장</button>
     </div>
   </div>
 </div>
@@ -1621,6 +1654,8 @@ const SHORTCUT_ACTIONS = [
     run: () => document.getElementById('btn-scroll-bot').click() },
   { id: 'template', label: '템플릿 불러오기',  editorOnly: true,  default: { ctrl: true,  alt: true,  shift: false, key: 't' },
     run: () => document.getElementById('btn-template').click() },
+  { id: 'diary',    label: '오늘 일기 추가',   editorOnly: false, default: { ctrl: true,  alt: true,  shift: false, key: 'd' },
+    run: () => addTodayDiary() },
 ];
 
 let customShortcuts = {};
@@ -1643,6 +1678,7 @@ function updateShortcutTooltips() {
     'btn-scroll-top': ['top', '맨 위로'],
     'btn-scroll-bot': ['bottom', '맨 아래로'],
     'btn-in-note-search': ['search', '메모 내 검색'],
+    'btn-diary-today': ['diary', '오늘 일기 추가'],
   };
   Object.keys(map).forEach(elId => {
     const [actionId, baseLabel] = map[elId];
@@ -1737,7 +1773,7 @@ document.addEventListener('keydown', e => {
       const area = document.getElementById('editor-area');
       if (!area || area.style.display !== 'flex') continue;
     }
-    if (!currentNote && action.id !== 'save') continue;
+    if (!currentNote && action.id !== 'save' && action.id !== 'diary') continue;
     e.preventDefault();
     action.run();
     break;
@@ -1981,6 +2017,167 @@ addEv('save-template-confirm', 'click', () => {
   showToast('💾 템플릿으로 저장됐어요!');
 });
 addEv('template-name-input', 'keydown', e => { if (e.key === 'Enter') { const btn = document.getElementById('save-template-confirm'); if (btn) btn.click(); } });
+
+
+// ── 오늘 일기 자동 작성 ───────────────────────────────────────
+const DEFAULT_DIARY_STRUCTURE = '{날짜}\n\n감사: \n다이어트: {이전}\n머슬업: {이전}\n복싱: {이전}\n독서: \n키워드: ';
+let diarySettings = { structure: DEFAULT_DIARY_STRUCTURE, noteId: null };
+try {
+  const rawDiary = localStorage.getItem('memo_app_diary');
+  if (rawDiary) {
+    const pd = JSON.parse(rawDiary) || {};
+    if (typeof pd.structure === 'string' && pd.structure.trim()) diarySettings.structure = pd.structure;
+    if (pd.noteId) diarySettings.noteId = pd.noteId;
+  }
+} catch(e) {}
+function saveDiarySettings() {
+  try { localStorage.setItem('memo_app_diary', JSON.stringify(diarySettings)); } catch(e) {}
+}
+
+function diaryToday() {
+  const d = new Date();
+  const yy = String(d.getFullYear()).slice(2);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const dow = ['일', '월', '화', '수', '목', '금', '토'][d.getDay()];
+  return { code: yy + mm + dd, label: `${yy}${mm}${dd} ${dow}` };
+}
+
+// 가장 최근 일기에서 "항목: 값" 줄의 값을 찾아요
+function diaryPrevValue(text, label) {
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].startsWith(label + ':')) return lines[i].slice(label.length + 1).trim();
+  }
+  return '';
+}
+
+function buildDiaryEntry(noteText) {
+  const today = diaryToday();
+  let structure = diarySettings.structure.replace(/\r/g, '');
+  if (!structure.includes('{날짜}')) structure = '{날짜}\n\n' + structure;
+  return structure.split('\n').map(line => {
+    let out = line.replace(/\{날짜\}/g, today.label);
+    if (out.includes('{이전}')) {
+      const m = out.match(/^([^:{]+):/);
+      const prev = m ? diaryPrevValue(noteText, m[1].trim()) : '';
+      out = out.replace(/\{이전\}/g, prev);
+    }
+    return out;
+  }).join('\n');
+}
+
+// 오늘 날짜로 시작하는 일기 블록을 찾아서 시작/끝 줄과, 커서를 놓을 줄을 알려줘요
+function locateDiaryEntry(text, code) {
+  const lines = text.split('\n');
+  const isHeader = l => l.startsWith(code) && (l.length === code.length || /\s/.test(l[code.length]));
+  let start = -1;
+  for (let i = lines.length - 1; i >= 0; i--) { if (isHeader(lines[i])) { start = i; break; } }
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^\d{6}(\s|$)/.test(lines[i])) { end = i; break; }
+  }
+  let cursorLine = -1;
+  for (let i = start + 1; i < end; i++) {
+    if (/^[^:\n]+:\s*$/.test(lines[i])) { cursorLine = i; break; }
+  }
+  if (cursorLine < 0) {
+    cursorLine = end - 1;
+    while (cursorLine > start && lines[cursorLine].trim() === '') cursorLine--;
+  }
+  return { start, end, cursorLine };
+}
+
+function focusDiaryEntry(loc) {
+  if (!editor || !loc) return;
+  const pos = { line: loc.cursorLine, ch: (editor.getLine(loc.cursorLine) || '').length };
+  editor.focus();
+  editor.setCursor(pos);
+  editor.scrollIntoView({ from: { line: loc.start, ch: 0 }, to: pos }, 60);
+}
+
+function getDiaryTargetNote() {
+  const designated = diarySettings.noteId && notes.find(n => n.id === diarySettings.noteId);
+  return designated || currentNote || null;
+}
+
+async function addTodayDiary() {
+  const target = getDiaryTargetNote();
+  if (!target) { showToast('📅 메모를 먼저 열거나, 일기 설정에서 일기장을 지정해 주세요'); return; }
+  const area = document.getElementById('editor-area');
+  const inEditor = () => area && area.style.display === 'flex';
+  if (!currentNote || currentNote.id !== target.id || !inEditor()) {
+    await openNote(target.id);
+    if (isMobile()) showPanel('editor');
+  }
+  if (!currentNote || currentNote.id !== target.id || !inEditor() || !editor) {
+    showToast('🔒 잠긴 메모예요. 비밀번호를 푼 뒤 다시 눌러 주세요');
+    return;
+  }
+  const doc = editor.getDoc();
+  const text = doc.getValue();
+  const today = diaryToday();
+
+  const existing = locateDiaryEntry(text, today.code);
+  if (existing) {
+    focusDiaryEntry(existing);
+    showToast('📅 오늘 일기가 이미 있어요. 그 위치로 이동했어요');
+    return;
+  }
+
+  const entry = buildDiaryEntry(text);
+  const lastLine = doc.lastLine();
+  const endPos = { line: lastLine, ch: doc.getLine(lastLine).length };
+  if (!text.trim()) {
+    doc.replaceRange(entry, { line: 0, ch: 0 }, endPos);
+  } else {
+    const trailing = text.match(/\n*$/)[0].length;
+    doc.replaceRange('\n'.repeat(Math.max(0, 2 - trailing)) + entry, endPos);
+  }
+  focusDiaryEntry(locateDiaryEntry(doc.getValue(), today.code));
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => saveCurrentNote(true), 600);
+  showToast(`📅 ${today.label} 일기를 추가했어요`);
+}
+
+let pendingDiaryNoteId = null;
+function refreshDiaryNoteLabel() {
+  const el = document.getElementById('diary-note-label');
+  if (!el) return;
+  const n = pendingDiaryNoteId && notes.find(x => x.id === pendingDiaryNoteId);
+  el.textContent = n
+    ? `일기장: ${n.title || '제목 없음'}`
+    : '일기장: 지정 안 됨 (지금 열려 있는 메모에 추가돼요)';
+}
+function openDiaryModal() {
+  pendingDiaryNoteId = diarySettings.noteId;
+  document.getElementById('diary-structure').value = diarySettings.structure;
+  refreshDiaryNoteLabel();
+  document.getElementById('diary-modal').classList.add('open');
+}
+addEv('btn-diary-today', 'click', () => addTodayDiary());
+addEv('btn-diary-sidebar', 'click', () => addTodayDiary());
+addEv('btn-diary-settings', 'click', openDiaryModal);
+addEv('diary-cancel', 'click', () => document.getElementById('diary-modal').classList.remove('open'));
+addEv('diary-modal', 'click', e => { if (e.target === e.currentTarget) e.currentTarget.classList.remove('open'); });
+addEv('diary-set-note', 'click', () => {
+  if (!currentNote) { showToast('일기장으로 쓸 메모를 먼저 열어 주세요'); return; }
+  pendingDiaryNoteId = currentNote.id;
+  refreshDiaryNoteLabel();
+});
+addEv('diary-reset', 'click', () => {
+  document.getElementById('diary-structure').value = DEFAULT_DIARY_STRUCTURE;
+});
+addEv('diary-save', 'click', () => {
+  const val = document.getElementById('diary-structure').value.replace(/\r/g, '');
+  if (!val.trim()) { showToast('틀이 비어 있어요'); return; }
+  diarySettings.structure = val;
+  diarySettings.noteId = pendingDiaryNoteId || null;
+  saveDiarySettings();
+  document.getElementById('diary-modal').classList.remove('open');
+  showToast('📅 일기 설정이 저장됐어요');
+});
 
 addEv('btn-drive', 'click', () => {
   if (currentUser) {
