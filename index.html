@@ -1641,7 +1641,9 @@ function renderTags(tags){
 
 async function saveCurrentNote(silent = false){
   if(!currentNote)return;
+  clearTimeout(autoSaveTimer); // 예약된 자동저장이 남아 방금 저장 직후 또 저장되는 것 방지
   flushCurrentNoteData();
+  const savingNote = currentNote;
   currentNote.cat=document.getElementById('note-cat').value;
   currentNote.starred=document.getElementById('note-starred').checked;
   const idx=notes.findIndex(n=>n.id===currentNote.id);
@@ -1670,12 +1672,12 @@ async function saveCurrentNote(silent = false){
   try { localStorage.setItem('memo_app_data', JSON.stringify({notes, categories, masterHash, templates})); } catch(e) {}
   
   // 2. 파이어베이스 저장
+  // 메모 본문을 먼저, 동시에 전송 (저장 직후 창을 닫아도 요청이 먼저 나가도록)
   if (db && currentUser) {
-    await saveMetaToFirebase();
-    await saveNoteToFirebase(currentNote);
+    await Promise.all([saveNoteToFirebase(savingNote), saveMetaToFirebase()]);
   }
 
-  isDirty = false;
+  if (!currentNote || currentNote.id !== savingNote.id) return; // 저장 중 다른 메모로 이동했으면 화면 갱신 생략
   document.getElementById('note-date').textContent='수정: '+fmtDate(currentNote.updated);
   updateActiveCardUI();
   setSaveStatus('saved', '✓ 저장 완료');
@@ -1683,6 +1685,22 @@ async function saveCurrentNote(silent = false){
   if (!silent) renderAll();
   setTimeout(() => setSaveStatus('idle', ''), 2500);
 }
+
+// ── 페이지를 떠나거나 앱을 내릴 때, 아직 저장 안 된 내용 즉시 저장 ──
+function flushOnLeave(){
+  try{
+    if(!currentNote || !isDirty) return;
+    clearTimeout(autoSaveTimer);
+    flushCurrentNoteData();
+    const idx=notes.findIndex(n=>n.id===currentNote.id);
+    if(idx>=0) notes[idx]=currentNote;
+    try{ localStorage.setItem('memo_app_data', JSON.stringify({notes, categories, masterHash, templates})); }catch(e){}
+    if(db && currentUser) saveNoteToFirebase(currentNote);
+  }catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden') flushOnLeave(); });
+window.addEventListener('pagehide', flushOnLeave);
+window.addEventListener('beforeunload', flushOnLeave);
 
 function newNote(){
   const note={id:uid(),title:'',body:'',cat:currentFilter==='cat'?currentCat:(categories[0]?.id||''),
