@@ -2263,8 +2263,10 @@ function diaryTextWithKeyword(text, kw) {
   return lines.join('\n');
 }
 function quickEditorLive(target) {
-  const area = document.getElementById('editor-area');
-  return !!(currentNote && target && currentNote.id === target.id && area && area.style.display === 'flex' && editor);
+  // 모바일에서 목록 화면이어도 에디터에는 방금 쓴 글이 남아 있으므로, 같은 메모면 에디터 기준으로 처리해요
+  // (잠겨서 아직 안 풀린 메모는 에디터에 다른 내용이 남아 있을 수 있어 제외)
+  const lockedNow = !!(target && target.locked && !unlockedSet.has(target.id));
+  return !!(currentNote && target && currentNote.id === target.id && editor && !lockedNow);
 }
 function diaryTargetLockedView() {
   const t = getDiaryTargetNote();
