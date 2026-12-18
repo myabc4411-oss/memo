@@ -1183,6 +1183,13 @@ async function startRealtimeSync() {
       if (Array.isArray(meta.categories) && meta.categories.length) categories = meta.categories;
       if (meta.masterHash) masterHash = meta.masterHash;
       if (Array.isArray(meta.templates)) templates = meta.templates;
+      // 일기 설정(틀·일기장)은 기기 간에 공유: 더 나중에 저장한 쪽이 이겨요
+      if (meta.diary && typeof meta.diary.structure === 'string' && meta.diary.structure.trim() && (meta.diary.at || 0) > (diarySettings.at || 0)) {
+        diarySettings.structure = meta.diary.structure;
+        diarySettings.noteId = meta.diary.noteId || null;
+        diarySettings.at = meta.diary.at;
+        saveDiarySettings();
+      }
       isApplyingRemoteChange = false;
 
       saveLocalDebounced();
@@ -1407,7 +1414,8 @@ async function saveMetaToFirebase() {
   if (!currentUser) return;
   try {
     await db.collection('users').doc(currentUser.uid).set({
-      categories, masterHash: masterHash || null, templates, updatedAt: Date.now()
+      categories, masterHash: masterHash || null, templates, updatedAt: Date.now(),
+      ...(diarySettings.at ? { diary: { structure: diarySettings.structure, noteId: diarySettings.noteId || null, at: diarySettings.at } } : {})
     }, { merge: true });
   } catch(e) { console.warn('메타 저장 실패:', e); }
 }
@@ -2098,13 +2106,14 @@ addEv('template-name-input', 'keydown', e => { if (e.key === 'Enter') { const bt
 
 // ── 오늘 일기 자동 작성 ───────────────────────────────────────
 const DEFAULT_DIARY_STRUCTURE = '{날짜}\n\n감사: \n다이어트: {이전}\n머슬업: {이전}\n복싱: {이전}\n독서: \n키워드: ';
-let diarySettings = { structure: DEFAULT_DIARY_STRUCTURE, noteId: null };
+let diarySettings = { structure: DEFAULT_DIARY_STRUCTURE, noteId: null, at: 0 };
 try {
   const rawDiary = localStorage.getItem('memo_app_diary');
   if (rawDiary) {
     const pd = JSON.parse(rawDiary) || {};
     if (typeof pd.structure === 'string' && pd.structure.trim()) diarySettings.structure = pd.structure;
     if (pd.noteId) diarySettings.noteId = pd.noteId;
+    if (pd.at) diarySettings.at = pd.at;
   }
 } catch(e) {}
 function saveDiarySettings() {
@@ -2490,7 +2499,9 @@ addEv('diary-save', 'click', () => {
   if (!val.trim()) { showToast('틀이 비어 있어요'); return; }
   diarySettings.structure = val;
   diarySettings.noteId = pendingDiaryNoteId || null;
+  diarySettings.at = Date.now();
   saveDiarySettings();
+  saveMetaToFirebase(); // 다른 기기에서도 같은 틀·일기장을 쓰도록 클라우드에 저장
   document.getElementById('diary-modal').classList.remove('open');
   showToast('📅 일기 설정이 저장됐어요');
 });
